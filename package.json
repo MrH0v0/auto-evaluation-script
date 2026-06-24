@@ -1,0 +1,17 @@
+{
+  "name": "mycos-eval-autofill",
+  "version": "0.1.0",
+  "description": "A Tampermonkey userscript for automating MyCOS course evaluation forms.",
+  "private": false,
+  "license": "MIT",
+  "type": "commonjs",
+  "scripts": {
+    "check": "node --check mycos-eval-autofill.user.js"
+  },
+  "keywords": [
+    "userscript",
+    "tampermonkey",
+    "mycos",
+    "course-evaluation"
+  ]
+}
