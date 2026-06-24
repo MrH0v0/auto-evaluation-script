@@ -78,14 +78,6 @@ npm run check
 node --check mycos-eval-autofill.user.js
 ```
 
-## 发布前检查清单
-
-- 确认脚本中没有账号、姓名、学校内部信息或截图路径。
-- 确认 `README.md` 里的说明与当前脚本行为一致。
-- 在测试账号或可回退场景中验证一次完整流程。
-- 如果 MyCOS 页面结构变化，重新核对 radio、按钮、教师 tab 和标签选择器。
-- 创建 GitHub 仓库后，提交 `README.md`、`LICENSE`、`.gitignore`、`package.json`、`CHANGELOG.md` 和 `mycos-eval-autofill.user.js`。
-
 ## 许可
 
 MIT License。详见 [LICENSE](LICENSE)。
