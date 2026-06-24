@@ -4,6 +4,14 @@
   "description": "A Tampermonkey userscript for automating MyCOS course evaluation forms.",
   "private": false,
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MrH0v0/自动教评脚本.git"
+  },
+  "homepage": "https://github.com/MrH0v0/自动教评脚本#readme",
+  "bugs": {
+    "url": "https://github.com/MrH0v0/自动教评脚本/issues"
+  },
   "type": "commonjs",
   "scripts": {
     "check": "node --check mycos-eval-autofill.user.js"
