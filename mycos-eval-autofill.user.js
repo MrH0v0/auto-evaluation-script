@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         MyCOS 教评自动填写助手
 // @namespace    local.codex.mycos
-// @version      0.1.0
-// @description  在 MyCOS 教评页自动选择“同意”、填写正向评价、提交并进入下一课程/下一教师。
+// @version      0.2.0
+// @description  在 MyCOS 教评页按自定义选项文字/value 自动填写、提交并进入下一课程/下一教师。
 // @match        https://gdupt.mycospxk.com/index.html*
 // @grant        none
 // @run-at       document-idle
@@ -15,7 +15,8 @@
 3. 点击右下角“开始自动教评”。
 
 默认策略：
-- 单选题选择 value="2"，即本次页面观察到的“同意”（仅次于“非常同意”）。
+- 单选题优先按选项文字“同意”识别；识别不到时回退到 value="2"。
+- 右下角浮窗可自定义目标文字、目标 value 和匹配优先级。
 - 开放评价填写正向短评。
 - 正向标签优先选择“受益匪浅”。
 - 多教师课程会逐个教师 tab 检查，未提交则补填提交，已提交则跳过。
@@ -29,7 +30,10 @@
   'use strict';
 
   const CONFIG = {
-    agreeValue: '2',
+    targetOptionText: '同意',
+    targetOptionValue: '2',
+    textMatchFirst: true,
+    fallbackOptionsPerQuestion: 5,
     comment: '课程内容充实，教师认真负责，讲解清晰，学习收获较大。',
     positiveTags: ['受益匪浅', '师生互动良好', '教学方法多样', '理论联系实际', '教书育人'],
     maxCourses: 80,
@@ -41,6 +45,9 @@
   let panelLog;
   let startButton;
   let stopButton;
+  let targetTextInput;
+  let targetValueInput;
+  let textFirstInput;
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
@@ -61,6 +68,42 @@
 
   function isDisabled(element) {
     return Boolean(element?.disabled) || element?.getAttribute('aria-disabled') === 'true';
+  }
+
+  const STORAGE_KEY = 'mycos-eval-autofill-settings';
+
+  function getRuntimeConfig() {
+    return {
+      ...CONFIG,
+      targetOptionText: cleanText(targetTextInput?.value ?? CONFIG.targetOptionText),
+      targetOptionValue: String(targetValueInput?.value ?? CONFIG.targetOptionValue).trim(),
+      textMatchFirst: Boolean(textFirstInput?.checked ?? CONFIG.textMatchFirst),
+    };
+  }
+
+  function loadRuntimeConfig() {
+    try {
+      const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+      if (typeof stored.targetOptionText === 'string') targetTextInput.value = stored.targetOptionText;
+      if (typeof stored.targetOptionValue === 'string') targetValueInput.value = stored.targetOptionValue;
+      if (typeof stored.textMatchFirst === 'boolean') textFirstInput.checked = stored.textMatchFirst;
+    } catch (error) {
+      console.warn('Failed to load MyCOS autofill settings', error);
+    }
+  }
+
+  function saveRuntimeConfig() {
+    const runtime = getRuntimeConfig();
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        targetOptionText: runtime.targetOptionText,
+        targetOptionValue: runtime.targetOptionValue,
+        textMatchFirst: runtime.textMatchFirst,
+      }));
+    } catch (error) {
+      console.warn('Failed to save MyCOS autofill settings', error);
+    }
+    return runtime;
   }
 
   function log(message) {
@@ -103,14 +146,122 @@
     return cleanText(match?.[1] || '');
   }
 
+  function getRadioOptionTextCandidates(radio) {
+    const candidates = [];
+    if (radio.getAttribute('aria-label')) candidates.push(radio.getAttribute('aria-label'));
+    if (radio.title) candidates.push(radio.title);
+    if (radio.id) {
+      const label = document.querySelector(`label[for="${CSS.escape(radio.id)}"]`);
+      if (label) candidates.push(elementText(label));
+    }
+
+    [
+      radio.closest('label'),
+      radio.closest('.ant-radio-wrapper, .el-radio, .radio, [role="radio"]'),
+      radio.closest('[class*="radio"], [class*="Radio"]'),
+    ].forEach((element) => {
+      if (element) candidates.push(elementText(element));
+    });
+
+    return [...new Set(candidates.map(cleanText).filter(Boolean))];
+  }
+
+  function radioMatchesTargetText(radio, targetText) {
+    const target = compactText(targetText);
+    if (!target) return false;
+    return getRadioOptionTextCandidates(radio)
+      .map(compactText)
+      .some((candidate) => candidate === target);
+  }
+
+  function getRadioGroups() {
+    const groups = [];
+    const grouped = new Map();
+    const named = new Map();
+    const orphanRadios = [];
+    const radios = $$('input[type="radio"]')
+      .filter((radio) => isVisible(radio) && !radio.disabled);
+
+    radios.forEach((radio) => {
+      const question = radio.closest('[class*="subjectItem"], [class*="SubjectItem"], [class*="question"], [class*="Question"], li');
+      if (question) {
+        if (!grouped.has(question)) {
+          grouped.set(question, []);
+          groups.push(grouped.get(question));
+        }
+        grouped.get(question).push(radio);
+        return;
+      }
+
+      if (radio.name) {
+        if (!named.has(radio.name)) {
+          named.set(radio.name, []);
+          groups.push(named.get(radio.name));
+        }
+        named.get(radio.name).push(radio);
+        return;
+      }
+
+      orphanRadios.push(radio);
+    });
+
+    const fallbackSize = Math.max(1, Number(CONFIG.fallbackOptionsPerQuestion) || 5);
+    for (let index = 0; index < orphanRadios.length; index += fallbackSize) {
+      groups.push(orphanRadios.slice(index, index + fallbackSize));
+    }
+
+    return groups.filter((group) => group.length);
+  }
+
+  function chooseRadioForGroup(group, runtime) {
+    const textChoice = runtime.targetOptionText
+      ? group.find((radio) => radioMatchesTargetText(radio, runtime.targetOptionText))
+      : null;
+    const valueChoice = runtime.targetOptionValue !== ''
+      ? group.find((radio) => radio.value === runtime.targetOptionValue)
+      : null;
+
+    if (runtime.textMatchFirst) {
+      if (textChoice) return { radio: textChoice, strategy: 'text' };
+      if (valueChoice) return { radio: valueChoice, strategy: 'value' };
+    } else {
+      if (valueChoice) return { radio: valueChoice, strategy: 'value' };
+      if (textChoice) return { radio: textChoice, strategy: 'text' };
+    }
+
+    return { radio: null, strategy: '' };
+  }
+
+  function createSelectionPlan(runtime = getRuntimeConfig()) {
+    const groups = getRadioGroups();
+    const choices = groups.map((group) => chooseRadioForGroup(group, runtime));
+    return {
+      groups,
+      choices,
+      groupCount: groups.length,
+      selectedCount: choices.filter((choice) => choice.radio).length,
+      textCount: choices.filter((choice) => choice.strategy === 'text').length,
+      valueCount: choices.filter((choice) => choice.strategy === 'value').length,
+      missingCount: choices.filter((choice) => !choice.radio).length,
+    };
+  }
+
   function getState() {
+    const runtime = getRuntimeConfig();
+    const selectionPlan = createSelectionPlan(runtime);
     const radios = $$(`input[type="radio"]`);
     const buttons = $$('button, .el-button, [role="button"]').filter((element) => isVisible(element));
     return {
       url: location.href,
       course: getCourseName(),
       radioCount: radios.length,
-      agreeCount: radios.filter((radio) => radio.value === CONFIG.agreeValue).length,
+      targetText: runtime.targetOptionText,
+      targetValue: runtime.targetOptionValue,
+      targetCount: selectionPlan.selectedCount,
+      targetByTextCount: selectionPlan.textCount,
+      targetByValueCount: selectionPlan.valueCount,
+      unmatchedGroupCount: selectionPlan.missingCount,
+      agreeCount: selectionPlan.selectedCount,
       checkedCount: radios.filter((radio) => radio.checked).length,
       enabledSubmit: Boolean(findButton(['提 交'])),
       submitted: buttons.some((button) => /已提交/.test(elementText(button))) || cleanText(document.body.innerText).includes('已提交'),
@@ -130,16 +281,28 @@
     element.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
-  async function selectAgreeRadios() {
-    const radios = $$(`input[type="radio"][value="${CSS.escape(CONFIG.agreeValue)}"]`).filter((radio) => !radio.disabled);
-    for (const radio of radios) {
-      if (!radio.checked) {
-        radio.click();
-        radio.dispatchEvent(new Event('change', { bubbles: true }));
+  async function selectTargetRadios() {
+    const runtime = getRuntimeConfig();
+    const plan = createSelectionPlan(runtime);
+
+    for (const choice of plan.choices) {
+      if (choice.radio && !choice.radio.checked) {
+        choice.radio.click();
+        choice.radio.dispatchEvent(new Event('change', { bubbles: true }));
         await sleep(20);
       }
     }
-    return radios.length;
+
+    return {
+      groupCount: plan.groupCount,
+      selectedCount: plan.selectedCount,
+      textCount: plan.textCount,
+      valueCount: plan.valueCount,
+      missingCount: plan.missingCount,
+      targetText: runtime.targetOptionText,
+      targetValue: runtime.targetOptionValue,
+      textMatchFirst: runtime.textMatchFirst,
+    };
   }
 
   function fillComment() {
@@ -177,14 +340,23 @@
       return { submitted: false, reason: before.submitted ? 'already submitted' : 'no submit button', before };
     }
 
-    const agreeCount = await selectAgreeRadios();
+    const selection = await selectTargetRadios();
+    if (selection.selectedCount === 0 || selection.missingCount > 0) {
+      return {
+        submitted: false,
+        reason: 'target option not found for every question',
+        selection,
+        before,
+      };
+    }
+
     const commentFilled = fillComment();
     const tag = await pickPositiveTag();
     await sleep(200);
 
     const submitButton = findButton(['提 交']);
     if (!submitButton) {
-      return { submitted: false, reason: 'submit disappeared', agreeCount, commentFilled, tag };
+      return { submitted: false, reason: 'submit disappeared', selection, commentFilled, tag };
     }
 
     clickElement(submitButton);
@@ -194,7 +366,7 @@
 
     return {
       submitted: true,
-      agreeCount,
+      selection,
       commentFilled,
       tag,
       after: getState(),
@@ -260,7 +432,9 @@
     stopButton.disabled = false;
 
     try {
+      const runtime = saveRuntimeConfig();
       log('开始自动教评');
+      log(`目标选项：文字“${runtime.targetOptionText || '(未设置)'}”，value="${runtime.targetOptionValue}"，${runtime.textMatchFirst ? '文字优先' : 'value 优先'}`);
 
       for (let index = 0; index < CONFIG.maxCourses; index += 1) {
         if (stopRequested) break;
@@ -327,6 +501,37 @@
     title.textContent = 'MyCOS 教评助手';
     title.style.cssText = 'font-weight:600;margin-bottom:8px';
 
+    const controls = document.createElement('div');
+    controls.style.cssText = 'display:grid;grid-template-columns:72px 1fr;gap:6px 8px;margin-bottom:10px;align-items:center';
+
+    const textLabel = document.createElement('label');
+    textLabel.textContent = '目标文字';
+    targetTextInput = document.createElement('input');
+    targetTextInput.value = CONFIG.targetOptionText;
+    targetTextInput.placeholder = '如：同意';
+    targetTextInput.style.cssText = 'min-width:0;padding:5px 6px;border:1px solid #cbd5e1;border-radius:5px';
+
+    const valueLabel = document.createElement('label');
+    valueLabel.textContent = '目标value';
+    targetValueInput = document.createElement('input');
+    targetValueInput.value = CONFIG.targetOptionValue;
+    targetValueInput.placeholder = '如：2';
+    targetValueInput.style.cssText = 'min-width:0;padding:5px 6px;border:1px solid #cbd5e1;border-radius:5px';
+
+    const modeLabel = document.createElement('label');
+    modeLabel.textContent = '匹配方式';
+    const modeWrap = document.createElement('label');
+    modeWrap.style.cssText = 'display:flex;align-items:center;gap:6px';
+    textFirstInput = document.createElement('input');
+    textFirstInput.type = 'checkbox';
+    textFirstInput.checked = CONFIG.textMatchFirst;
+    const modeText = document.createElement('span');
+    modeText.textContent = '优先按文字识别';
+    modeWrap.append(textFirstInput, modeText);
+
+    controls.append(textLabel, targetTextInput, valueLabel, targetValueInput, modeLabel, modeWrap);
+    loadRuntimeConfig();
+
     startButton = document.createElement('button');
     startButton.textContent = '开始自动教评';
     startButton.style.cssText = 'margin-right:8px;padding:6px 10px;border:1px solid #2563eb;background:#2563eb;color:white;border-radius:6px;cursor:pointer';
@@ -345,7 +550,7 @@
     panelLog.style.cssText = 'height:140px;overflow:auto;white-space:pre-wrap;background:#f8fafc;border:1px solid #e2e8f0;margin:10px 0 0;padding:8px;border-radius:6px';
     panelLog.textContent = '等待开始...\n';
 
-    panel.append(title, startButton, stopButton, panelLog);
+    panel.append(title, controls, startButton, stopButton, panelLog);
     document.body.appendChild(panel);
   }
 

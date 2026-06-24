@@ -6,7 +6,8 @@
 
 ## 功能
 
-- 单选题自动选择 `value="2"`，即当前观察到的“同意”选项。
+- 单选题默认优先识别选项文字“同意”，识别不到时回退到 `value="2"`。
+- 可在页面浮窗里自定义目标文字、目标 value 和匹配优先级。
 - 自动填写正向开放评价。
 - 自动选择正向标签，优先选择“受益匪浅”。
 - 自动提交当前评价。
@@ -38,11 +39,14 @@
 
 ## 配置
 
-脚本顶部的 `CONFIG` 可以调整：
+脚本顶部的 `CONFIG` 可以调整，页面右下角浮窗也可以临时覆盖目标文字和 value：
 
 ```js
 const CONFIG = {
-  agreeValue: '2',
+  targetOptionText: '同意',
+  targetOptionValue: '2',
+  textMatchFirst: true,
+  fallbackOptionsPerQuestion: 5,
   comment: '课程内容充实，教师认真负责，讲解清晰，学习收获较大。',
   positiveTags: ['受益匪浅', '师生互动良好', '教学方法多样', '理论联系实际', '教书育人'],
   maxCourses: 80,
@@ -52,7 +56,10 @@ const CONFIG = {
 
 常见修改：
 
-- `agreeValue`: 目标单选值。当前页面里 `2` 对应“同意”。
+- `targetOptionText`: 目标选项文字，例如“同意”“非常同意”“一般”。
+- `targetOptionValue`: 目标单选 value。当前页面里 `2` 对应“同意”。
+- `textMatchFirst`: `true` 时优先按文字识别，失败后按 value 回退；`false` 时反过来。
+- `fallbackOptionsPerQuestion`: 无法识别题目容器时，按每题几个选项兜底分组。
 - `comment`: 开放评价文本。
 - `positiveTags`: 标签优先级。
 - `maxCourses`: 单次最多处理课程数。
