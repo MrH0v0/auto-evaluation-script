@@ -6,11 +6,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/MrH0v0/自动教评脚本.git"
+    "url": "https://github.com/MrH0v0/auto-evaluation-script.git"
   },
-  "homepage": "https://github.com/MrH0v0/自动教评脚本#readme",
+  "homepage": "https://github.com/MrH0v0/auto-evaluation-script#readme",
   "bugs": {
-    "url": "https://github.com/MrH0v0/自动教评脚本/issues"
+    "url": "https://github.com/MrH0v0/auto-evaluation-script/issues"
   },
   "type": "commonjs",
   "scripts": {
